@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Menu de Operação
+Comment=Escolhe um projeto, abre a IDE e o Claude Code
+Exec=/home/tavares/.local/bin/menu-operacao
+Icon=/home/tavares/.local/share/icons/menu-operacao.png
+Terminal=false
+Categories=Development;
+StartupNotify=true

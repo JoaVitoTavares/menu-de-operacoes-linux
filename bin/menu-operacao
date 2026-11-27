@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Menu de Operação — escolhe um projeto, abre a IDE certa (PhpStorm/PyCharm)
+# e o Claude Code num terminal já dentro da pasta do projeto.
+
+BASES=("$HOME/projeto" "$HOME/trabalho" "$HOME/IdeaProjects" "$HOME/PycharmProjects" "$HOME/spiti")
+PHPSTORM="/snap/bin/phpstorm"
+PYCHARM="/snap/bin/pycharm"
+TITULO="Menu de Operação"
+ICONE="$HOME/.local/share/icons/menu-operacao.png"
+CONF="$HOME/.config/menu-operacao"
+ARMARIO_SH="$HOME/projeto/software-armarios/rodar_armario_e_acionadora.sh"
+OPT_ARMARIO="▶ Rodar armário + acionadora (simulação)"
+mkdir -p "$CONF/prompts"
+Z=(zenity --window-icon="$ICONE" --title="$TITULO")
+
+detectar_tipo() {
+  local f
+  f=$(find "$1" -maxdepth 3 \( -name vendor -o -name node_modules -o -name .git -o -name venv -o -name .venv -o -name storage \) -prune -o \
+      -type f \( -name composer.json -o -name '*.php' -o -name requirements.txt -o -name pyproject.toml -o -name setup.py -o -name '*.py' \) -print 2>/dev/null)
+  if grep -qE '(composer\.json|\.php)$' <<<"$f"; then echo "PHP"
+  elif grep -qE '(requirements\.txt|pyproject\.toml|setup\.py|\.py)$' <<<"$f"; then echo "Python"
+  else echo "Outro"; fi
+}
+
+# 1) Tipo de projeto
+# Lista simples (sem radiolist): setas + Enter já escolhem a linha destacada
+tipo=$("${Z[@]}" --list --hide-header --width=420 --height=300 \
+  --text="Em que tipo de projeto você vai trabalhar hoje?" \
+  --column="Tipo" "Todos" "PHP" "Python" "Outro" "$OPT_ARMARIO") || exit 0
+tipo=${tipo:-Todos}  # OK sem seleção = Todos
+
+# Atalho: sobe socat + simulador da acionadora + remote control locker num terminal
+if [ "$tipo" = "$OPT_ARMARIO" ]; then
+  gnome-terminal --title="Armário + Acionadora" \
+    --working-directory="$(dirname "$ARMARIO_SH")" -- \
+    bash -lc "$(printf '%q' "$ARMARIO_SH"); echo; read -rp 'Encerrado. Enter para fechar...'" &
+  disown
+  exit 0
+fi
+
+# Varre os projetos (com barra de progresso)
+tmp=$(mktemp)
+(
+  for base in "${BASES[@]}"; do
+    [ -d "$base" ] || continue
+    for p in "$base"/*/; do
+      [ -d "$p" ] || continue; p="${p%/}"
+      t=$(detectar_tipo "$p")
+      if [ "$tipo" = "Todos" ] || [ "$tipo" = "$t" ]; then
+        printf '%s\n%s\n%s\n' "$(basename "$p")" "$t" "$p" >> "$tmp"
+      fi
+    done
+  done
+) | "${Z[@]}" --progress --pulsate --auto-close --no-cancel --text="Procurando projetos..."
+
+if [ ! -s "$tmp" ]; then
+  "${Z[@]}" --info --text="Nenhum projeto do tipo \"$tipo\" encontrado."; rm -f "$tmp"; exit 0
+fi
+
+# 2) Projeto
+# --hide-header: com cabeçalho o zenity 4 não põe o foco do teclado na lista
+# (as setas iam para os botões); sem ele, setas + Enter funcionam direto
+sel=$("${Z[@]}" --list --hide-header --width=750 --height=550 \
+  --text="Qual projeto você quer abrir?  <small>(projeto · tipo · caminho)</small>" \
+  --column="Projeto" --column="Tipo" --column="Caminho" --print-column=ALL --separator=$'\t' \
+  < "$tmp") || { rm -f "$tmp"; exit 0; }
+rm -f "$tmp"
+[ -n "$sel" ] || exit 0
+IFS=$'\t' read -r nome ptipo dir <<<"$sel"
+
+# 3) Modo do Claude
+modo=$("${Z[@]}" --list --hide-header --width=480 --height=280 \
+  --text="Projeto: <b>$nome</b> ($ptipo)\n\nComo iniciar o Claude?" \
+  --column="Opção" "Nova conversa" "Continuar a última conversa" "Escolher uma conversa anterior") || exit 0
+case "$modo" in
+  "Continuar a última conversa")    ccmd="claude --continue" ;;
+  "Escolher uma conversa anterior") ccmd="claude --resume" ;;
+  *)                                ccmd="claude" ;;
+esac
+
+# 3b) Prompt inicial (opcional)
+# Padrão por projeto: ~/.config/menu-operacao/prompts/<projeto>.txt
+# Padrão geral:       ~/.config/menu-operacao/prompt-padrao.txt
+if [ "$ccmd" != "claude --resume" ]; then
+  padrao=""
+  for f in "$CONF/prompts/$nome.txt" "$CONF/prompt-padrao.txt"; do
+    [ -s "$f" ] && { padrao=$(cat "$f"); break; }
+  done
+  prompt=$("${Z[@]}" --entry --width=650 \
+    --text="Prompt inicial para o Claude em <b>$nome</b>\n(deixe vazio para começar sem prompt)" \
+    --entry-text="$padrao") || exit 0
+  [ -n "$prompt" ] && ccmd="$ccmd $(printf '%q' "$prompt")"
+fi
+
+# 4) Abrir IDE?
+ide=""; ide_nome=""
+case "$ptipo" in
+  PHP)    ide="$PHPSTORM"; ide_nome="PhpStorm" ;;
+  Python) ide="$PYCHARM";  ide_nome="PyCharm" ;;
+esac
+if [ -n "$ide" ]; then
+  if "${Z[@]}" --question --ok-label="Sim" --cancel-label="Só o Claude" \
+       --text="Abrir o <b>$ide_nome</b> junto?"; then
+    # setsid: desacopla a IDE do script; sem isso ela morre quando o menu fecha
+    setsid -f "$ide" "$dir" >"$CONF/ide.log" 2>&1 < /dev/null
+  fi
+fi
+
+# Terminal com o Claude dentro do projeto
+gnome-terminal --title="Claude — $nome" --working-directory="$dir" -- \
+  bash -lc "$ccmd; exec bash" &
+disown
