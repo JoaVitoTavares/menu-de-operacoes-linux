@@ -5,6 +5,8 @@ Lançador (terminal + fzf) que escolhe um projeto, abre a IDE certa (PhpStorm/Py
 - Uma tela só: atalhos no topo (⚡ Placa acionadora, 💬 Abrir Claude) e, abaixo, os projetos PHP e Python juntos.
 - Navegação toda por teclado: setas + Enter.
 - Atalhos do GNOME: `Ctrl+Alt+P` abre o menu; `Ctrl+Alt+C` roda `menu-operacao --claude` (Claude direto, sem menu).
+- `menu-operacao --acionadora` pula o menu e sobe a simulação (armário + placa acionadora) num terminal. Usado pelo comando de voz "ligar simulação" (`Super+C`, ver `shellscripts`).
+- `menu-operacao --projeto <nome>` já entra no projeto (ex.: `get-gaz`) e segue o fluxo normal: modo do Claude, prompt inicial e IDE. Se não achar o projeto, abre a lista já filtrada pelo nome. Usado pelo comando de voz "get gás".
 - Prompts padrão: `~/.config/menu-operacao/prompts/<projeto>.txt` ou `~/.config/menu-operacao/prompt-padrao.txt`.
 
 ## Instalação

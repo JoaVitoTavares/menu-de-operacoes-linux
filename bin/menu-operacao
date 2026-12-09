@@ -33,13 +33,21 @@ if [ ! -t 0 ] || [ ! -t 1 ]; then
   exec gnome-terminal --title="$TITULO" --geometry=120x32 -- "$(readlink -f "$0")" "$@"
 fi
 
+# menu-operacao --acionadora: pula o menu e sobe a simulação (usado pelo comando de voz)
+if [ "$1" = "--acionadora" ]; then
+  printf '\033]0;%s\007' "Armário + Acionadora"; clear
+  cd "$(dirname "$ARMARIO_SH")" && "$ARMARIO_SH"
+  echo; read -rp 'Encerrado. Enter para fechar...'
+  exit 0
+fi
+
 printf '\033]0;%s\007' "$TITULO"
 
 # escolher "cabeçalho" < linhas  →  imprime a linha escolhida (vazio se Esc)
 escolher() {
   "$FZF" --layout=reverse --border=rounded --height=100% --tiebreak=index \
     --delimiter=$'\t' --with-nth=2.. --prompt="› " --header="$1" \
-    --bind=esc:abort
+    --bind=esc:abort --query="${2:-}"
 }
 
 detectar_tipo() {
@@ -51,6 +59,18 @@ detectar_tipo() {
   else echo "Outro"; fi
 }
 
+# menu-operacao --projeto <nome>: já entra no projeto (usado pelo comando de voz)
+# e segue o fluxo normal (modo do Claude, prompt, IDE). Não achou: abre a lista filtrada.
+nome=""; ptipo=""; dir=""
+if [ "$1" = "--projeto" ] && [ -n "${2:-}" ]; then
+  for base in "${BASES[@]}"; do
+    if [ -d "$base/$2" ]; then
+      nome="$2"; dir="$base/$2"; ptipo=$(detectar_tipo "$dir"); break
+    fi
+  done
+fi
+
+if [ -z "$dir" ]; then
 # 1) Varre os projetos PHP e Python
 echo "Procurando projetos..."
 nomes=("$OPT_ACIONADORA" "$OPT_CLAUDE"); tipos=("Atalho" "Atalho")
@@ -69,10 +89,12 @@ done
 # 2) Atalhos no topo, depois os projetos PHP e Python juntos
 sel=$(for i in "${!nomes[@]}"; do
         printf '%s\t%-34s %-7s %s\n' "$i" "${nomes[$i]}" "${tipos[$i]}" "${dirs[$i]/#$HOME/\~}"
-      done | escolher "O que você quer abrir?  (↑↓ navegar · digite para filtrar · Enter abrir · Esc sair)")
+      done | escolher "O que você quer abrir?  (↑↓ navegar · digite para filtrar · Enter abrir · Esc sair)" \
+             "$([ "$1" = "--projeto" ] && echo "${2:-}")")
 [ -n "$sel" ] || exit 0
 i=${sel%%$'\t'*}
 nome=${nomes[$i]}; ptipo=${tipos[$i]}; dir=${dirs[$i]}
+fi
 
 # Atalho: placa acionadora (simulação) neste terminal
 if [ "$nome" = "$OPT_ACIONADORA" ]; then
