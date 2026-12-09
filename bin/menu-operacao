@@ -9,7 +9,8 @@ TITULO="Menu de Operação"
 ICONE="$HOME/.local/share/icons/menu-operacao.png"
 CONF="$HOME/.config/menu-operacao"
 ARMARIO_SH="$HOME/projeto/software-armarios/rodar_armario_e_acionadora.sh"
-OPT_ARMARIO="▶ Rodar armário + acionadora (simulação)"
+OPT_ACIONADORA="⚡ Placa acionadora (simulação)"
+OPT_CLAUDE="💬 Abrir Claude"
 mkdir -p "$CONF/prompts"
 Z=(zenity --window-icon="$ICONE" --title="$TITULO")
 
@@ -22,23 +23,18 @@ detectar_tipo() {
   else echo "Outro"; fi
 }
 
-# 1) Tipo de projeto
-# Lista simples (sem radiolist): setas + Enter já escolhem a linha destacada
-tipo=$("${Z[@]}" --list --hide-header --width=420 --height=300 \
-  --text="Em que tipo de projeto você vai trabalhar hoje?" \
-  --column="Tipo" "Todos" "PHP" "Python" "Outro" "$OPT_ARMARIO") || exit 0
-tipo=${tipo:-Todos}  # OK sem seleção = Todos
-
-# Atalho: sobe socat + simulador da acionadora + remote control locker num terminal
-if [ "$tipo" = "$OPT_ARMARIO" ]; then
-  gnome-terminal --title="Armário + Acionadora" \
-    --working-directory="$(dirname "$ARMARIO_SH")" -- \
-    bash -lc "$(printf '%q' "$ARMARIO_SH"); echo; read -rp 'Encerrado. Enter para fechar...'" &
+# Abre o Claude direto na home: nova conversa, sem prompt
+abrir_claude() {
+  gnome-terminal --title="Claude" --working-directory="$HOME" -- \
+    bash -lc "claude; exec bash" &
   disown
   exit 0
-fi
+}
 
-# Varre os projetos (com barra de progresso)
+# menu-operacao --claude: pula o menu (usado no atalho Ctrl+Alt+C)
+[ "$1" = "--claude" ] && abrir_claude
+
+# Varre os projetos PHP e Python (com barra de progresso)
 tmp=$(mktemp)
 (
   for base in "${BASES[@]}"; do
@@ -46,27 +42,40 @@ tmp=$(mktemp)
     for p in "$base"/*/; do
       [ -d "$p" ] || continue; p="${p%/}"
       t=$(detectar_tipo "$p")
-      if [ "$tipo" = "Todos" ] || [ "$tipo" = "$t" ]; then
+      if [ "$t" = "PHP" ] || [ "$t" = "Python" ]; then
         printf '%s\n%s\n%s\n' "$(basename "$p")" "$t" "$p" >> "$tmp"
       fi
     done
   done
 ) | "${Z[@]}" --progress --pulsate --auto-close --no-cancel --text="Procurando projetos..."
 
-if [ ! -s "$tmp" ]; then
-  "${Z[@]}" --info --text="Nenhum projeto do tipo \"$tipo\" encontrado."; rm -f "$tmp"; exit 0
-fi
-
 # 2) Projeto
 # --hide-header: com cabeçalho o zenity 4 não põe o foco do teclado na lista
 # (as setas iam para os botões); sem ele, setas + Enter funcionam direto
-sel=$("${Z[@]}" --list --hide-header --width=750 --height=550 \
-  --text="Qual projeto você quer abrir?  <small>(projeto · tipo · caminho)</small>" \
+# Atalhos fixos no topo, depois os projetos PHP e Python juntos
+sel=$( { printf '%s\n%s\n%s\n' \
+           "$OPT_ACIONADORA" "Atalho" "Sobe socat + simulador da acionadora + remote control locker" \
+           "$OPT_CLAUDE"     "Atalho" "Nova conversa do Claude, sem prompt"
+         cat "$tmp"; } |
+  "${Z[@]}" --list --hide-header --width=750 --height=550 \
+  --text="O que você quer abrir?  <small>(atalhos no topo · projeto · tipo · caminho)</small>" \
   --column="Projeto" --column="Tipo" --column="Caminho" --print-column=ALL --separator=$'\t' \
-  < "$tmp") || { rm -f "$tmp"; exit 0; }
+  ) || { rm -f "$tmp"; exit 0; }
 rm -f "$tmp"
 [ -n "$sel" ] || exit 0
 IFS=$'\t' read -r nome ptipo dir <<<"$sel"
+
+# Atalho: placa acionadora (simulação) num terminal
+if [ "$nome" = "$OPT_ACIONADORA" ]; then
+  gnome-terminal --title="Armário + Acionadora" \
+    --working-directory="$(dirname "$ARMARIO_SH")" -- \
+    bash -lc "$(printf '%q' "$ARMARIO_SH"); echo; read -rp 'Encerrado. Enter para fechar...'" &
+  disown
+  exit 0
+fi
+
+# Atalho: abre o Claude direto, nova conversa sem prompt
+[ "$nome" = "$OPT_CLAUDE" ] && abrir_claude
 
 # 3) Modo do Claude
 modo=$("${Z[@]}" --list --hide-header --width=480 --height=280 \
