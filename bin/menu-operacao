@@ -1,27 +1,21 @@
 #!/usr/bin/env bash
 # Menu de Operação — escolhe um projeto, abre a IDE certa (PhpStorm/PyCharm)
-# e o Claude Code num terminal já dentro da pasta do projeto.
+# e o Claude Code no próprio terminal, já dentro da pasta do projeto.
+#
+# Roda num gnome-terminal com fzf: setas navegam, digitar filtra, Enter escolhe,
+# Esc sai. (Diálogos zenity 4 não navegam por setas, e janelas GTK abertas por
+# Python ficam minimizadas nesta sessão GNOME.)
 
 BASES=("$HOME/projeto" "$HOME/trabalho" "$HOME/IdeaProjects" "$HOME/PycharmProjects" "$HOME/spiti")
 PHPSTORM="/snap/bin/phpstorm"
 PYCHARM="/snap/bin/pycharm"
 TITULO="Menu de Operação"
-ICONE="$HOME/.local/share/icons/menu-operacao.png"
 CONF="$HOME/.config/menu-operacao"
 ARMARIO_SH="$HOME/projeto/software-armarios/rodar_armario_e_acionadora.sh"
 OPT_ACIONADORA="⚡ Placa acionadora (simulação)"
 OPT_CLAUDE="💬 Abrir Claude"
+FZF="$(command -v fzf || echo "$HOME/.fzf/bin/fzf")"
 mkdir -p "$CONF/prompts"
-Z=(zenity --window-icon="$ICONE" --title="$TITULO")
-
-detectar_tipo() {
-  local f
-  f=$(find "$1" -maxdepth 3 \( -name vendor -o -name node_modules -o -name .git -o -name venv -o -name .venv -o -name storage \) -prune -o \
-      -type f \( -name composer.json -o -name '*.php' -o -name requirements.txt -o -name pyproject.toml -o -name setup.py -o -name '*.py' \) -print 2>/dev/null)
-  if grep -qE '(composer\.json|\.php)$' <<<"$f"; then echo "PHP"
-  elif grep -qE '(requirements\.txt|pyproject\.toml|setup\.py|\.py)$' <<<"$f"; then echo "Python"
-  else echo "Outro"; fi
-}
 
 # Abre o Claude direto na home: nova conversa, sem prompt
 abrir_claude() {
@@ -34,57 +28,74 @@ abrir_claude() {
 # menu-operacao --claude: pula o menu (usado no atalho Ctrl+Alt+C)
 [ "$1" = "--claude" ] && abrir_claude
 
-# Varre os projetos PHP e Python (com barra de progresso)
-tmp=$(mktemp)
-(
-  for base in "${BASES[@]}"; do
-    [ -d "$base" ] || continue
-    for p in "$base"/*/; do
-      [ -d "$p" ] || continue; p="${p%/}"
-      t=$(detectar_tipo "$p")
-      if [ "$t" = "PHP" ] || [ "$t" = "Python" ]; then
-        printf '%s\n%s\n%s\n' "$(basename "$p")" "$t" "$p" >> "$tmp"
-      fi
-    done
+# Chamado fora de um terminal (atalho Ctrl+Alt+P, menu de apps): reabre num terminal
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  exec gnome-terminal --title="$TITULO" --geometry=120x32 -- "$(readlink -f "$0")" "$@"
+fi
+
+printf '\033]0;%s\007' "$TITULO"
+
+# escolher "cabeçalho" < linhas  →  imprime a linha escolhida (vazio se Esc)
+escolher() {
+  "$FZF" --layout=reverse --border=rounded --height=100% --tiebreak=index \
+    --delimiter=$'\t' --with-nth=2.. --prompt="› " --header="$1" \
+    --bind=esc:abort
+}
+
+detectar_tipo() {
+  local f
+  f=$(find "$1" -maxdepth 3 \( -name vendor -o -name node_modules -o -name .git -o -name venv -o -name .venv -o -name storage \) -prune -o \
+      -type f \( -name composer.json -o -name '*.php' -o -name requirements.txt -o -name pyproject.toml -o -name setup.py -o -name '*.py' \) -print 2>/dev/null)
+  if grep -qE '(composer\.json|\.php)$' <<<"$f"; then echo "PHP"
+  elif grep -qE '(requirements\.txt|pyproject\.toml|setup\.py|\.py)$' <<<"$f"; then echo "Python"
+  else echo "Outro"; fi
+}
+
+# 1) Varre os projetos PHP e Python
+echo "Procurando projetos..."
+nomes=("$OPT_ACIONADORA" "$OPT_CLAUDE"); tipos=("Atalho" "Atalho")
+dirs=("$(dirname "$ARMARIO_SH")" "$HOME")
+for base in "${BASES[@]}"; do
+  [ -d "$base" ] || continue
+  for p in "$base"/*/; do
+    [ -d "$p" ] || continue; p="${p%/}"
+    t=$(detectar_tipo "$p")
+    if [ "$t" = "PHP" ] || [ "$t" = "Python" ]; then
+      nomes+=("$(basename "$p")"); tipos+=("$t"); dirs+=("$p")
+    fi
   done
-) | "${Z[@]}" --progress --pulsate --auto-close --no-cancel --text="Procurando projetos..."
+done
 
-# 2) Projeto
-# --hide-header: com cabeçalho o zenity 4 não põe o foco do teclado na lista
-# (as setas iam para os botões); sem ele, setas + Enter funcionam direto
-# Atalhos fixos no topo, depois os projetos PHP e Python juntos
-sel=$( { printf '%s\n%s\n%s\n' \
-           "$OPT_ACIONADORA" "Atalho" "Sobe socat + simulador da acionadora + remote control locker" \
-           "$OPT_CLAUDE"     "Atalho" "Nova conversa do Claude, sem prompt"
-         cat "$tmp"; } |
-  "${Z[@]}" --list --hide-header --width=750 --height=550 \
-  --text="O que você quer abrir?  <small>(atalhos no topo · projeto · tipo · caminho)</small>" \
-  --column="Projeto" --column="Tipo" --column="Caminho" --print-column=ALL --separator=$'\t' \
-  ) || { rm -f "$tmp"; exit 0; }
-rm -f "$tmp"
+# 2) Atalhos no topo, depois os projetos PHP e Python juntos
+sel=$(for i in "${!nomes[@]}"; do
+        printf '%s\t%-34s %-7s %s\n' "$i" "${nomes[$i]}" "${tipos[$i]}" "${dirs[$i]/#$HOME/\~}"
+      done | escolher "O que você quer abrir?  (↑↓ navegar · digite para filtrar · Enter abrir · Esc sair)")
 [ -n "$sel" ] || exit 0
-IFS=$'\t' read -r nome ptipo dir <<<"$sel"
+i=${sel%%$'\t'*}
+nome=${nomes[$i]}; ptipo=${tipos[$i]}; dir=${dirs[$i]}
 
-# Atalho: placa acionadora (simulação) num terminal
+# Atalho: placa acionadora (simulação) neste terminal
 if [ "$nome" = "$OPT_ACIONADORA" ]; then
-  gnome-terminal --title="Armário + Acionadora" \
-    --working-directory="$(dirname "$ARMARIO_SH")" -- \
-    bash -lc "$(printf '%q' "$ARMARIO_SH"); echo; read -rp 'Encerrado. Enter para fechar...'" &
-  disown
+  printf '\033]0;%s\007' "Armário + Acionadora"; clear
+  cd "$dir" && "$ARMARIO_SH"
+  echo; read -rp 'Encerrado. Enter para fechar...'
   exit 0
 fi
 
-# Atalho: abre o Claude direto, nova conversa sem prompt
-[ "$nome" = "$OPT_CLAUDE" ] && abrir_claude
+# Atalho: Claude direto neste terminal, nova conversa sem prompt
+if [ "$nome" = "$OPT_CLAUDE" ]; then
+  printf '\033]0;%s\007' "Claude"; clear
+  cd "$HOME" && exec bash -lc "claude; exec bash"
+fi
 
 # 3) Modo do Claude
-modo=$("${Z[@]}" --list --hide-header --width=480 --height=280 \
-  --text="Projeto: <b>$nome</b> ($ptipo)\n\nComo iniciar o Claude?" \
-  --column="Opção" "Nova conversa" "Continuar a última conversa" "Escolher uma conversa anterior") || exit 0
-case "$modo" in
-  "Continuar a última conversa")    ccmd="claude --continue" ;;
-  "Escolher uma conversa anterior") ccmd="claude --resume" ;;
-  *)                                ccmd="claude" ;;
+modo=$(printf '%s\t%s\n' 1 "Nova conversa" 2 "Continuar a última conversa" 3 "Escolher uma conversa anterior" |
+  escolher "Projeto: $nome ($ptipo) — como iniciar o Claude?")
+[ -n "$modo" ] || exit 0
+case "${modo%%$'\t'*}" in
+  2) ccmd="claude --continue" ;;
+  3) ccmd="claude --resume" ;;
+  *) ccmd="claude" ;;
 esac
 
 # 3b) Prompt inicial (opcional)
@@ -95,9 +106,9 @@ if [ "$ccmd" != "claude --resume" ]; then
   for f in "$CONF/prompts/$nome.txt" "$CONF/prompt-padrao.txt"; do
     [ -s "$f" ] && { padrao=$(cat "$f"); break; }
   done
-  prompt=$("${Z[@]}" --entry --width=650 \
-    --text="Prompt inicial para o Claude em <b>$nome</b>\n(deixe vazio para começar sem prompt)" \
-    --entry-text="$padrao") || exit 0
+  clear
+  echo "Prompt inicial para o Claude em $nome (Enter vazio = sem prompt, Ctrl+C sai):"
+  read -e -r -i "$padrao" -p "› " prompt || exit 0
   [ -n "$prompt" ] && ccmd="$ccmd $(printf '%q' "$prompt")"
 fi
 
@@ -108,14 +119,14 @@ case "$ptipo" in
   Python) ide="$PYCHARM";  ide_nome="PyCharm" ;;
 esac
 if [ -n "$ide" ]; then
-  if "${Z[@]}" --question --ok-label="Sim" --cancel-label="Só o Claude" \
-       --text="Abrir o <b>$ide_nome</b> junto?"; then
-    # setsid: desacopla a IDE do script; sem isso ela morre quando o menu fecha
+  r=$(printf '%s\t%s\n' s "Sim, abrir o $ide_nome junto" n "Não, só o Claude" | escolher "Abrir o $ide_nome?")
+  [ -n "$r" ] || exit 0
+  if [ "${r%%$'\t'*}" = "s" ]; then
+    # setsid: desacopla a IDE do terminal; sem isso ela morre quando ele fecha
     setsid -f "$ide" "$dir" >"$CONF/ide.log" 2>&1 < /dev/null
   fi
 fi
 
-# Terminal com o Claude dentro do projeto
-gnome-terminal --title="Claude — $nome" --working-directory="$dir" -- \
-  bash -lc "$ccmd; exec bash" &
-disown
+# 5) Este terminal vira o terminal do Claude, dentro do projeto
+printf '\033]0;%s\007' "Claude — $nome"; clear
+cd "$dir" && exec bash -lc "$ccmd; exec bash"
